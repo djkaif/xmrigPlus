@@ -1,0 +1,74 @@
+
+name: Build XMRig Zero
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build Linux x64
+    runs-on: ubuntu-22.04
+
+    # Only publish builds from the default branch.
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            git \
+            build-essential \
+            cmake \
+            automake \
+            libtool \
+            autoconf \
+            wget
+
+      - name: Build static dependencies
+        run: |
+          mkdir -p build
+          cd scripts
+          ./build_deps.sh
+
+      - name: Configure XMRig
+        run: |
+          cd build
+          cmake .. -DXMRIG_DEPS=scripts/deps
+
+      - name: Compile XMRig
+        run: |
+          cd build
+          make -j"$(nproc)"
+
+      - name: Verify binary
+        run: |
+          ./build/xmrig --version
+          sha256sum build/xmrig > build/xmrig.sha256
+          file build/xmrig
+
+      - name: Generate release tag
+        id: release
+        run: |
+          echo "tag=zero-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release.outputs.tag }}
+          name: XMRig Zero ${{ steps.release.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          make_latest: true
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            build/xmrig
+            build/xmrig.sha256
+            
