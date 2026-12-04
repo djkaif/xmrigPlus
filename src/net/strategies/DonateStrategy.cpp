@@ -54,7 +54,7 @@ static const char *kDonateWorker  = "donate";                // sent as the pool
 static const char *kDonateHostTls = "gulf.moneroocean.stream";
 static const char *kDonateHost    = "gulf.moneroocean.stream";
 static constexpr uint16_t kDonatePortTls   = 20001;
-static constexpr uint16_t kDonatePortPlain = 10128;          // verify against MoneroOcean's port list
+static constexpr uint16_t kDonatePortPlain = 10001;          // verify against MoneroOcean's port list
 
 static constexpr double   kShareIntervalSec = 30.0;          // target: ~1 share per 30 s
 static constexpr uint64_t kMinDonateDiff    = 10000;
