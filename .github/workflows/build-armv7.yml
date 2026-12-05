@@ -1,0 +1,50 @@
+
+name: Build XMRig Android ARMv7
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout xmrigPlus
+        uses: actions/checkout@v4
+
+      - name: Install Android SDK and NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install NDK
+        run: |
+          sdkmanager "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> $GITHUB_ENV
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake ninja-build build-essential \
+            python3 perl git
+
+      - name: Verify build scripts
+        run: |
+          test -f scripts/release-build.sh || {
+            echo "::error::release-build.sh is missing from this fork."
+            exit 1
+          }
+
+      - name: Compile Android ARMv7
+        run: |
+          bash scripts/release-build.sh android armv7
+
+      - name: Upload binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: xmrigPlus-android-armv7
+          path: dist/**
+          if-no-files-found: error
+          retention-days: 14
