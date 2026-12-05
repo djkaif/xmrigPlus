@@ -97,6 +97,36 @@ jobs:
           test -f "$DEPS/include/uv.h"
           test -f "$DEPS/lib/libuv.a"
 
+
+      
+      - name: Fix Android linker libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("CMakeLists.txt")
+          source = path.read_text()
+
+          old = "set(EXTRA_LIBS pthread rt dl log)"
+          new = "set(EXTRA_LIBS dl log)"
+
+          count = source.count(old)
+
+          if count != 1:
+              raise SystemExit(
+                  f"Expected exactly one Android linker entry, found {count}"
+              )
+
+          path.write_text(source.replace(old, new, 1))
+          print("Fixed Android linker libraries.")
+          PY
+
+          rm -rf build-armv7
+
+
       - name: Configure XMRig ARMv7
         shell: bash
         run: |
