@@ -14,6 +14,8 @@ jobs:
     steps:
       - name: Checkout xmrigPlus
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -21,46 +23,120 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Configure Android SDK
-        run: |
-          echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
-          echo "/usr/local/lib/android/sdk/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
-          echo "/usr/local/lib/android/sdk/platform-tools" >> "$GITHUB_PATH"
-
-      - name: Verify SDK manager
-        run: |
-          ls -la "$ANDROID_HOME/cmdline-tools/latest/bin/"
-          sdkmanager --version
-
       - name: Install Android NDK
+        shell: bash
         run: |
-          sdkmanager --sdk_root="$ANDROID_HOME" "ndk;27.2.12479018"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
-          echo "$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_PATH"
+          set -euo pipefail
 
-      - name: Install dependencies
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" \
+            -type f -name sdkmanager | sort -V | tail -n 1)"
+
+          test -x "$SDKMANAGER"
+
+          yes | "$SDKMANAGER" \
+            --sdk_root="$SDK_ROOT" --licenses
+
+          "$SDKMANAGER" \
+            --sdk_root="$SDK_ROOT" \
+            "ndk;27.2.12479018"
+
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Install build tools
         run: |
           sudo apt-get update
           sudo apt-get install -y \
             cmake ninja-build build-essential \
-            python3 perl git
+            git python3 perl binutils
 
-      - name: Verify build script
+      - name: Build libuv for Android ARMv7
+        shell: bash
         run: |
-          test -f scripts/release-build.sh || {
-            echo "::error::release-build.sh missing"
-            exit 1
-          }
+          set -euo pipefail
 
-      - name: Compile Android ARMv7
+          git clone --depth 1 --branch v1.51.0 \
+            https://github.com/libuv/libuv.git \
+            "$RUNNER_TEMP/libuv"
+
+          cmake -S "$RUNNER_TEMP/libuv" \
+            -B "$RUNNER_TEMP/libuv-build" \
+            -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=armeabi-v7a \
+            -DANDROID_PLATFORM=android-24 \
+            -DCMAKE_ANDROID_STL_TYPE=c++_static \
+            -DLIBUV_BUILD_SHARED=OFF \
+            -DLIBUV_BUILD_TESTS=OFF \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/xmrig-deps" \
+            -DCMAKE_INSTALL_LIBDIR=lib
+
+          cmake --build "$RUNNER_TEMP/libuv-build" --parallel 2
+
+          cmake --install "$RUNNER_TEMP/libuv-build"
+
+          test -f "$RUNNER_TEMP/xmrig-deps/include/uv.h"
+          test -f "$RUNNER_TEMP/xmrig-deps/lib/libuv.a"
+
+      - name: Configure XMRig ARMv7
+        shell: bash
         run: |
-          bash scripts/release-build.sh android armv7
+          set -euo pipefail
+
+          cmake -S . -B build-armv7 -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=armeabi-v7a \
+            -DANDROID_PLATFORM=android-24 \
+            -DCMAKE_ANDROID_STL_TYPE=c++_static \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DXMRIG_DEPS="$RUNNER_TEMP/xmrig-deps" \
+            -DARM_V7=ON \
+            -DWITH_RANDOMX=ON \
+            -DWITH_TLS=OFF \
+            -DWITH_HWLOC=OFF \
+            -DWITH_OPENCL=OFF \
+            -DWITH_CUDA=OFF \
+            -DWITH_ADL=OFF \
+            -DWITH_NVML=OFF \
+            -DWITH_KAWPOW=OFF \
+            -DWITH_GHOSTRIDER=OFF \
+            -DWITH_CN_LITE=OFF \
+            -DWITH_CN_HEAVY=OFF \
+            -DWITH_CN_PICO=OFF \
+            -DWITH_CN_FEMTO=OFF \
+            -DWITH_HTTP=OFF \
+            -DWITH_MSR=OFF \
+            -DWITH_DMI=OFF \
+            -DWITH_ASM=OFF \
+            -DWITH_BENCHMARK=OFF
+
+      - name: Compile XMRig
+        run: |
+          cmake --build build-armv7 --parallel 2
+
+      - name: Verify ARMv7 binary
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test -x build-armv7/xmrig-notls
+
+          mkdir -p dist
+          cp build-armv7/xmrig-notls dist/xmrig
+          chmod +x dist/xmrig
+
+          file dist/xmrig
+
+          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" \
+            -h dist/xmrig
 
       - name: Upload binary
         uses: actions/upload-artifact@v4
         with:
           name: xmrigPlus-android-armv7
-          path: dist/**
+          path: dist/xmrig
           if-no-files-found: error
           retention-days: 14
           
