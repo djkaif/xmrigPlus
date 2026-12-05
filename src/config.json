@@ -55,13 +55,8 @@
         "cn/0": false,
         "cn-lite/0": false
     },
-<<<<<<< HEAD
     "donate-level": 0,
     "donate-over-proxy": 0,
-=======
-    "donate-level": 0,
-    "donate-over-proxy": 0,
->>>>>>> 12b38da789ef8d9d214b6b5c528cac8c36869ed8
     "log-file": null,
     "pools": [
         {
