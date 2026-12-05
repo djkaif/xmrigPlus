@@ -23,6 +23,7 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      
       - name: Install Android NDK
         shell: bash
         run: |
@@ -35,8 +36,9 @@ jobs:
 
           test -x "$SDKMANAGER"
 
-          yes | "$SDKMANAGER" \
-            --sdk_root="$SDK_ROOT" --licenses
+          "$SDKMANAGER" \
+            --sdk_root="$SDK_ROOT" \
+            --licenses < <(yes || true)
 
           "$SDKMANAGER" \
             --sdk_root="$SDK_ROOT" \
@@ -44,6 +46,7 @@ jobs:
 
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          
 
       - name: Install build tools
         run: |
