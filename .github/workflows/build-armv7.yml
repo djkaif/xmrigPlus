@@ -21,10 +21,16 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Install Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Configure Android SDK
+        run: |
+          echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> $GITHUB_ENV
+          echo "/usr/local/lib/android/sdk/cmdline-tools/16.0/bin" >> $GITHUB_PATH
 
-      - name: Install NDK
+      - name: Accept licenses
+        run: |
+          yes | sdkmanager --licenses || true
+
+      - name: Install Android NDK
         run: |
           sdkmanager "ndk;27.2.12479018"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> $GITHUB_ENV
@@ -36,12 +42,18 @@ jobs:
             cmake ninja-build build-essential \
             python3 perl git
 
-      - name: Verify build scripts
+      - name: Verify environment
         run: |
-          test -f scripts/release-build.sh || {
-            echo "::error::release-build.sh is missing from this fork."
+          java -version
+          sdkmanager --version
+          test -d "$ANDROID_NDK_HOME"
+
+      - name: Verify build script
+        run: |
+          if [ ! -f scripts/release-build.sh ]; then
+            echo "::error::This fork does not contain scripts/release-build.sh"
             exit 1
-          }
+          fi
 
       - name: Compile Android ARMv7
         run: |
@@ -54,3 +66,4 @@ jobs:
           path: dist/**
           if-no-files-found: error
           retention-days: 14
+          
