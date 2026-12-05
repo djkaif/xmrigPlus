@@ -2,7 +2,6 @@
 name: Build XMRig Zero
 
 on:
-  push:
   workflow_dispatch:
 
 permissions:
