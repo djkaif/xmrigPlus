@@ -1,0 +1,191 @@
+
+name: Build XMRig Android ARMv7 and ARM64
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: armv7
+            abi: armeabi-v7a
+            arm_v7: ON
+            arm_v8: OFF
+
+          - name: arm64
+            abi: arm64-v8a
+            arm_v7: OFF
+            arm_v8: ON
+
+    steps:
+      - name: Checkout xmrigPlus
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android NDK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" \
+            -type f -name sdkmanager | sort -V | tail -n 1)"
+
+          test -x "$SDKMANAGER"
+
+          "$SDKMANAGER" \
+            --sdk_root="$SDK_ROOT" \
+            --licenses < <(yes || true)
+
+          "$SDKMANAGER" \
+            --sdk_root="$SDK_ROOT" \
+            "ndk;27.2.12479018"
+
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake ninja-build build-essential \
+            git python3 perl binutils
+
+      - name: Build libuv
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          git clone --depth 1 --branch v1.51.0 \
+            https://github.com/libuv/libuv.git \
+            "$RUNNER_TEMP/libuv"
+
+          DEPS="$RUNNER_TEMP/xmrig-deps"
+
+          cmake -S "$RUNNER_TEMP/libuv" \
+            -B "$RUNNER_TEMP/libuv-build" \
+            -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI="${{ matrix.abi }}" \
+            -DANDROID_PLATFORM=android-24 \
+            -DCMAKE_ANDROID_STL_TYPE=c++_static \
+            -DLIBUV_BUILD_SHARED=OFF \
+            -DLIBUV_BUILD_TESTS=OFF \
+            -DCMAKE_INSTALL_PREFIX="$DEPS" \
+            -DCMAKE_INSTALL_LIBDIR=lib
+
+          cmake --build "$RUNNER_TEMP/libuv-build" --parallel 2
+          cmake --install "$RUNNER_TEMP/libuv-build"
+
+          test -f "$DEPS/include/uv.h"
+          test -f "$DEPS/lib/libuv.a"
+
+      - name: Fix Android linker libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("CMakeLists.txt")
+          source = path.read_text()
+
+          old = "set(EXTRA_LIBS pthread rt dl log)"
+          new = "set(EXTRA_LIBS dl log)"
+
+          count = source.count(old)
+
+          if count != 1:
+              raise SystemExit(
+                  f"Expected exactly one Android linker entry, found {count}"
+              )
+
+          path.write_text(source.replace(old, new, 1))
+          print("Fixed Android linker libraries.")
+          PY
+
+      - name: Configure XMRig
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          DEPS="$RUNNER_TEMP/xmrig-deps"
+          BUILD_DIR="build-${{ matrix.name }}"
+
+          cmake -S . -B "$BUILD_DIR" -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI="${{ matrix.abi }}" \
+            -DANDROID_PLATFORM=android-24 \
+            -DCMAKE_ANDROID_STL_TYPE=c++_static \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DXMRIG_DEPS="$DEPS" \
+            -DUV_INCLUDE_DIR="$DEPS/include" \
+            -DUV_LIBRARY="$DEPS/lib/libuv.a" \
+            -DARM_V7=${{ matrix.arm_v7 }} \
+            -DARM_V8=${{ matrix.arm_v8 }} \
+            -DWITH_RANDOMX=ON \
+            -DWITH_TLS=OFF \
+            -DWITH_HWLOC=OFF \
+            -DWITH_OPENCL=OFF \
+            -DWITH_CUDA=OFF \
+            -DWITH_ADL=OFF \
+            -DWITH_NVML=OFF \
+            -DWITH_KAWPOW=OFF \
+            -DWITH_GHOSTRIDER=OFF \
+            -DWITH_CN_LITE=OFF \
+            -DWITH_CN_HEAVY=OFF \
+            -DWITH_CN_PICO=OFF \
+            -DWITH_CN_FEMTO=OFF \
+            -DWITH_HTTP=OFF \
+            -DWITH_MSR=OFF \
+            -DWITH_DMI=OFF \
+            -DWITH_ASM=OFF \
+            -DWITH_BENCHMARK=OFF
+
+      - name: Compile XMRig
+        run: |
+          cmake --build build-${{ matrix.name }} --parallel 2
+
+      - name: Verify binary
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          BUILD_DIR="build-${{ matrix.name }}"
+
+          test -x "$BUILD_DIR/xmrig-notls"
+
+          mkdir -p dist
+
+          cp "$BUILD_DIR/xmrig-notls" dist/xmrig
+          chmod +x dist/xmrig
+
+          file dist/xmrig
+
+          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" \
+            -h dist/xmrig
+
+      - name: Upload binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: xmrigPlus-android-${{ matrix.name }}
+          path: dist/xmrig
+          if-no-files-found: error
+          retention-days: 14
