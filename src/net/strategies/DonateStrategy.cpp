@@ -1,4 +1,4 @@
-/* XMRig fork - donate target changed to MoneroOcean.
+/* XMRig fork - donate target changed to QRL on fastpool.xyz.
  * Original copyright (c) 2018-2023 SChernykh   <https://github.com/SChernykh>
  * Original copyright (c) 2016-2023 XMRig       <https://github.com/xmrig>, <support@xmrig.com>
  *
@@ -49,16 +49,16 @@ static inline double randomf(double min, double max)                 { return (m
 static inline uint64_t random(uint64_t base, double min, double max) { return static_cast<uint64_t>(base * randomf(min, max)); }
 
 // ---- Fork settings ---------------------------------------------------------
-static const char *kDonateWallet  = "4AS66teD4fqZyromf876KUfSi9zMNBsfMgwu9MY3iLTrUpkPQKXzHBLi34P2UnDgb7d4eCDncNwbh2Su7anzgN3r2YGzcrL";  
-static const char *kDonateWorker  = "donate";                // sent as the pool password (MoneroOcean worker name)
-static const char *kDonateHostTls = "gulf.moneroocean.stream";
-static const char *kDonateHost    = "gulf.moneroocean.stream";
-static constexpr uint16_t kDonatePortTls   = 20001;
-static constexpr uint16_t kDonatePortPlain = 10001;          // verify against MoneroOcean's port list
+// QRL (RandomX, rx/0) on fastpool.xyz. Put YOUR QRL address (starts with "Q") below.
+static const char *kDonateWallet  = "Q010500f99c81b6e89342e61140cb9a48a46d0f9ad933397f908f99ad600f3f742f5b68909ba3f9";
+static const char *kDonateWorker  = "donate";                // worker name, sent as "<wallet>.<worker>"
+static const char *kDonateHost    = "fastpool.xyz";          // also: us.fastpool.xyz, sg.fastpool.xyz
+static constexpr uint16_t kDonatePortTls   = 10106;          // SSL
+static constexpr uint16_t kDonatePortPlain = 10107;          // LOW CPU mining, start diff 5000
 
-static constexpr double   kShareIntervalSec = 30.0;          // target: ~1 share per 30 s
-static constexpr uint64_t kMinDonateDiff    = 10000;
-static constexpr uint64_t kMaxDonateDiff    = 5000000;
+static constexpr double   kShareIntervalSec = 60.0;          // target: ~1 share per 30 s
+static constexpr uint64_t kMinDonateDiff    = 5000;
+static constexpr uint64_t kMaxDonateDiff    = 100000;
 // ----------------------------------------------------------------------------
 
 
@@ -113,9 +113,9 @@ xmrig::DonateStrategy::DonateStrategy(Controller *controller, IStrategyListener 
 
     // nicehash flag is false: this is a normal pool, not the xmrig donate proxy.
 #   ifdef XMRIG_FEATURE_TLS
-    m_pools.emplace_back(kDonateHostTls, kDonatePortTls, kDonateWallet, kDonateWorker, nullptr, 0, false, true, mode);
+    m_pools.emplace_back(kDonateHost, kDonatePortTls, kDonateWallet, "x", nullptr, 0, false, true, mode);
 #   endif
-    m_pools.emplace_back(kDonateHost, kDonatePortPlain, kDonateWallet, kDonateWorker, nullptr, 0, false, false, mode);
+    m_pools.emplace_back(kDonateHost, kDonatePortPlain, kDonateWallet, "x", nullptr, 0, false, false, mode);
 
     if (m_pools.size() > 1) {
         m_strategy = new FailoverStrategy(m_pools, 10, 2, this, true);
@@ -244,18 +244,7 @@ void xmrig::DonateStrategy::onLogin(IClient *, rapidjson::Document &doc, rapidjs
     using namespace rapidjson;
     auto &allocator = doc.GetAllocator();
 
-#   ifdef XMRIG_FEATURE_TLS
-    if (m_tls) {
-        char buf[40] = { 0 };
-        snprintf(buf, sizeof(buf), "stratum+ssl://%s", m_pools[0].url().data());
-        params.AddMember("url", Value(buf, allocator), allocator);
-    }
-    else {
-        params.AddMember("url", m_pools[1].url().toJSON(), allocator);
-    }
-#   else
     params.AddMember("url", m_pools[0].url().toJSON(), allocator);
-#   endif
 
     setParams(doc, params);
 }
@@ -342,16 +331,24 @@ void xmrig::DonateStrategy::setParams(rapidjson::Document &doc, rapidjson::Value
        params.AddMember("seed_hash", Cvt::toHex(m_seed, doc), allocator);
     }
 
-    // Fixed difficulty computed from this machine's 60 s hashrate: "<wallet>+<diff>".
+    // fastpool.xyz: user "<wallet>.<worker>", static difficulty via password "d=<diff>".
     const double hs      = totalHashrate(m_controller);
     const uint64_t diff  = donateDiff(hs);
 
     char login[192];
-    const int len = snprintf(login, sizeof(login), "%s+%" PRIu64, kDonateWallet, diff);
+    const int len = snprintf(login, sizeof(login), "%s.%s", kDonateWallet, kDonateWorker);
 
     auto it = params.FindMember("login");
     if (it != params.MemberEnd() && len > 0) {
         it->value.SetString(login, static_cast<SizeType>(len), allocator);
+    }
+
+    char pass[32];
+    const int plen = snprintf(pass, sizeof(pass), "d=%" PRIu64, diff);
+
+    auto pit = params.FindMember("pass");
+    if (pit != params.MemberEnd() && plen > 0) {
+        pit->value.SetString(pass, static_cast<SizeType>(plen), allocator);
     }
 
     LOG_INFO("%s donate: connecting to %s, hashrate %.1f H/s, share diff %" PRIu64,
